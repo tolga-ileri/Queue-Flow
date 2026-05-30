@@ -1,0 +1,552 @@
+// QueueFlow — Neon PostgreSQL schema
+// https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum BusinessRole {
+  OWNER
+  ADMIN
+  MANAGER
+  STAFF
+  VIEWER
+}
+
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+  CLOSED
+}
+
+enum QueueStatus {
+  DRAFT
+  OPEN
+  PAUSED
+  CLOSED
+}
+
+enum QueueSessionStatus {
+  ACTIVE
+  PAUSED
+  CLOSED
+}
+
+enum TicketStatus {
+  WAITING
+  CALLED
+  SERVING
+  COMPLETED
+  NO_SHOW
+  CANCELLED
+  SKIPPED
+}
+
+enum NotificationType {
+  SMS
+  EMAIL
+  PUSH
+  IN_APP
+}
+
+enum NotificationStatus {
+  PENDING
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  READ
+}
+
+enum NotificationRecipientType {
+  CUSTOMER
+  STAFF
+}
+
+enum JoinMethod {
+  QR
+  LINK
+  STAFF
+  WALK_IN
+}
+
+enum SubscriptionTier {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum AnalyticsEventType {
+  SESSION_STARTED
+  SESSION_CLOSED
+  TICKET_JOINED
+  TICKET_CALLED
+  TICKET_SERVING
+  TICKET_COMPLETED
+  TICKET_NO_SHOW
+  TICKET_CANCELLED
+  QUEUE_PAUSED
+  QUEUE_RESUMED
+  QR_SCANNED
+  NOTIFICATION_SENT
+}
+
+// ---------------------------------------------------------------------------
+// Auth.js / NextAuth (Prisma adapter)
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  name          String?
+  email         String    @unique
+  emailVerified DateTime? @map("email_verified")
+  image         String?
+  passwordHash  String?   @map("password_hash")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  accounts Account[]
+  sessions Session[]
+
+  businessMembers     BusinessMember[]
+  sentInvitations     StaffInvitation[]  @relation("InvitationSender")
+  startedSessions     QueueSession[]     @relation("SessionStartedBy")
+  calledTickets       QueueTicket[]      @relation("TicketCalledBy")
+  servedTickets       QueueTicket[]      @relation("TicketServedBy")
+  ticketHistoryEvents TicketHistory[]
+  analyticsEvents     AnalyticsEvent[]
+
+  @@index([email])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(uuid()) @db.Uuid
+  userId            String  @map("user_id") @db.Uuid
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(uuid()) @db.Uuid
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id") @db.Uuid
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Multi-tenant core
+// ---------------------------------------------------------------------------
+
+model Business {
+  id                   String           @id @default(uuid()) @db.Uuid
+  name                 String
+  slug                 String           @unique
+  description          String?
+  industry             String?
+  subscriptionTier     SubscriptionTier @default(FREE) @map("subscription_tier")
+  stripeCustomerId     String?          @unique @map("stripe_customer_id")
+  stripeSubscriptionId String?          @unique @map("stripe_subscription_id")
+  settings             Json             @default("{}")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+  deletedAt            DateTime?        @map("deleted_at")
+
+  branches    Branch[]
+  members     BusinessMember[]
+  invitations StaffInvitation[]
+  tickets     QueueTicket[]
+  qrCodes     QrCode[]
+  notifications Notification[]
+  analyticsEvents AnalyticsEvent[]
+
+  @@index([slug])
+  @@index([deletedAt])
+  @@map("businesses")
+}
+
+model BusinessMember {
+  id         String       @id @default(uuid()) @db.Uuid
+  businessId String       @map("business_id") @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
+  role       BusinessRole @default(STAFF)
+  invitedBy  String?      @map("invited_by") @db.Uuid
+  joinedAt   DateTime     @default(now()) @map("joined_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+  deletedAt  DateTime?    @map("deleted_at")
+
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchStaff  BranchStaff[]
+
+  @@unique([businessId, userId])
+  @@index([userId])
+  @@index([businessId, role])
+  @@index([deletedAt])
+  @@map("business_members")
+}
+
+model StaffInvitation {
+  id          String       @id @default(uuid()) @db.Uuid
+  businessId  String       @map("business_id") @db.Uuid
+  email       String
+  role        BusinessRole @default(STAFF)
+  token       String       @unique @default(uuid()) @db.Uuid
+  invitedById String       @map("invited_by_id") @db.Uuid
+  expiresAt   DateTime     @map("expires_at")
+  acceptedAt  DateTime?    @map("accepted_at")
+  revokedAt   DateTime?    @map("revoked_at")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  business  Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  invitedBy User     @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, email])
+  @@index([token])
+  @@index([expiresAt])
+  @@map("staff_invitations")
+}
+
+model Branch {
+  id                   String       @id @default(uuid()) @db.Uuid
+  businessId           String       @map("business_id") @db.Uuid
+  name                 String
+  slug                 String
+  description          String?
+  status               BranchStatus @default(ACTIVE)
+  addressLine1         String?      @map("address_line1")
+  addressLine2         String?      @map("address_line2")
+  city                 String?
+  state                String?
+  postalCode           String?      @map("postal_code")
+  country              String?      @default("US")
+  timezone             String       @default("America/New_York")
+  phone                String?
+  email                String?
+  latitude             Decimal?     @db.Decimal(10, 7)
+  longitude            Decimal?     @db.Decimal(10, 7)
+  geofenceRadiusMeters Int?         @map("geofence_radius_meters")
+  requireGeofence      Boolean      @default(false) @map("require_geofence")
+  settings             Json         @default("{}")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+  deletedAt            DateTime?    @map("deleted_at")
+
+  business        Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  staff           BranchStaff[]
+  queues          Queue[]
+  sessions        QueueSession[]
+  tickets         QueueTicket[]
+  qrCodes         QrCode[]
+  notifications   Notification[]
+  analyticsEvents AnalyticsEvent[]
+
+  @@unique([businessId, slug])
+  @@index([businessId, status])
+  @@index([deletedAt])
+  @@map("branches")
+}
+
+model BranchStaff {
+  id        String   @id @default(uuid()) @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  isPrimary Boolean  @default(false) @map("is_primary")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  branch Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  member BusinessMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, memberId])
+  @@index([memberId])
+  @@index([deletedAt])
+  @@map("branch_staff")
+}
+
+// ---------------------------------------------------------------------------
+// Queues & sessions
+// ---------------------------------------------------------------------------
+
+model Queue {
+  id                 String      @id @default(uuid()) @db.Uuid
+  branchId           String      @map("branch_id") @db.Uuid
+  name               String
+  slug               String
+  description        String?
+  ticketPrefix       String      @default("A") @map("ticket_prefix")
+  status             QueueStatus @default(DRAFT)
+  avgServiceMinutes  Int         @default(10) @map("avg_service_minutes")
+  maxCapacity        Int?        @map("max_capacity")
+  allowQrJoin        Boolean     @default(true) @map("allow_qr_join")
+  allowWalkIn        Boolean     @default(true) @map("allow_walk_in")
+  requireGeofence    Boolean     @default(false) @map("require_geofence")
+  settings           Json        @default("{}")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+  deletedAt          DateTime?   @map("deleted_at")
+
+  branch          Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  sessions        QueueSession[]
+  tickets         QueueTicket[]
+  qrCodes         QrCode[]
+  analyticsEvents AnalyticsEvent[]
+
+  @@unique([branchId, slug])
+  @@index([branchId, status])
+  @@index([deletedAt])
+  @@map("queues")
+}
+
+model QueueSession {
+  id               String             @id @default(uuid()) @db.Uuid
+  queueId          String             @map("queue_id") @db.Uuid
+  branchId         String             @map("branch_id") @db.Uuid
+  status           QueueSessionStatus @default(ACTIVE)
+  startedById      String?            @map("started_by_id") @db.Uuid
+  startedAt        DateTime           @default(now()) @map("started_at")
+  endedAt          DateTime?          @map("ended_at")
+  lastTicketNumber Int                @default(0) @map("last_ticket_number")
+  notes            String?
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+  deletedAt        DateTime?          @map("deleted_at")
+
+  queue           Queue            @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  branch          Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  startedBy       User?            @relation("SessionStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+  tickets         QueueTicket[]
+  analyticsEvents AnalyticsEvent[]
+
+  @@index([queueId, status])
+  @@index([branchId, status])
+  @@index([status, startedAt(sort: Desc)])
+  @@index([deletedAt])
+  @@map("queue_sessions")
+}
+
+// ---------------------------------------------------------------------------
+// Tickets & history
+// ---------------------------------------------------------------------------
+
+model QueueTicket {
+  id                    String       @id @default(uuid()) @db.Uuid
+  sessionId             String       @map("session_id") @db.Uuid
+  queueId               String       @map("queue_id") @db.Uuid
+  branchId              String       @map("branch_id") @db.Uuid
+  businessId            String       @map("business_id") @db.Uuid
+  ticketNumber          Int          @map("ticket_number")
+  displayCode           String       @map("display_code")
+  guestToken            String       @unique @default(uuid()) @map("guest_token") @db.Uuid
+  customerName          String?      @map("customer_name")
+  customerPhone         String?      @map("customer_phone")
+  customerEmail         String?      @map("customer_email")
+  status                TicketStatus @default(WAITING)
+  position              Int
+  estimatedWaitMinutes  Int?         @map("estimated_wait_minutes")
+  joinMethod            JoinMethod   @default(QR) @map("join_method")
+  joinLatitude          Decimal?     @map("join_latitude") @db.Decimal(10, 7)
+  joinLongitude         Decimal?     @map("join_longitude") @db.Decimal(10, 7)
+  withinGeofence        Boolean?     @map("within_geofence")
+  calledAt              DateTime?    @map("called_at")
+  servingAt             DateTime?    @map("serving_at")
+  completedAt           DateTime?    @map("completed_at")
+  calledById            String?      @map("called_by_id") @db.Uuid
+  servedById            String?      @map("served_by_id") @db.Uuid
+  metadata              Json         @default("{}")
+  createdAt             DateTime     @default(now()) @map("created_at")
+  updatedAt             DateTime     @updatedAt @map("updated_at")
+  deletedAt             DateTime?    @map("deleted_at")
+
+  session       QueueSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  queue         Queue           @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  branch        Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  business      Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  calledBy      User?           @relation("TicketCalledBy", fields: [calledById], references: [id], onDelete: SetNull)
+  servedBy      User?           @relation("TicketServedBy", fields: [servedById], references: [id], onDelete: SetNull)
+  history       TicketHistory[]
+  notifications Notification[]
+  pushSubscriptions PushSubscription[]
+  analyticsEvents AnalyticsEvent[]
+
+  @@unique([sessionId, ticketNumber])
+  @@index([sessionId, status, position])
+  @@index([queueId, status, position])
+  @@index([branchId, status])
+  @@index([businessId, createdAt(sort: Desc)])
+  @@index([guestToken])
+  @@index([status, createdAt])
+  @@index([deletedAt])
+  @@map("queue_tickets")
+}
+
+model TicketHistory {
+  id         String        @id @default(uuid()) @db.Uuid
+  ticketId   String        @map("ticket_id") @db.Uuid
+  fromStatus TicketStatus? @map("from_status")
+  toStatus   TicketStatus  @map("to_status")
+  actorId    String?       @map("actor_id") @db.Uuid
+  reason     String?
+  metadata   Json          @default("{}")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  ticket QueueTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actor  User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([ticketId, createdAt(sort: Desc)])
+  @@index([toStatus, createdAt])
+  @@map("ticket_history")
+}
+
+// ---------------------------------------------------------------------------
+// QR codes & notifications
+// ---------------------------------------------------------------------------
+
+model QrCode {
+  id            String    @id @default(uuid()) @db.Uuid
+  businessId    String    @map("business_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  queueId       String    @map("queue_id") @db.Uuid
+  code          String    @unique
+  label         String?
+  isActive      Boolean   @default(true) @map("is_active")
+  scanCount     Int       @default(0) @map("scan_count")
+  lastScannedAt DateTime? @map("last_scanned_at")
+  expiresAt     DateTime? @map("expires_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  queue    Queue    @relation(fields: [queueId], references: [id], onDelete: Cascade)
+
+  @@index([queueId, isActive])
+  @@index([branchId])
+  @@index([deletedAt])
+  @@map("qr_codes")
+}
+
+model Notification {
+  id            String                    @id @default(uuid()) @db.Uuid
+  businessId    String                    @map("business_id") @db.Uuid
+  branchId      String?                   @map("branch_id") @db.Uuid
+  ticketId      String?                   @map("ticket_id") @db.Uuid
+  recipientType NotificationRecipientType @map("recipient_type")
+  recipientEmail String?                  @map("recipient_email")
+  recipientPhone String?                  @map("recipient_phone")
+  type          NotificationType
+  status        NotificationStatus        @default(PENDING)
+  subject       String?
+  body          String
+  sentAt        DateTime?                 @map("sent_at")
+  deliveredAt   DateTime?                 @map("delivered_at")
+  readAt        DateTime?                 @map("read_at")
+  failureReason String?                   @map("failure_reason")
+  metadata      Json                      @default("{}")
+  createdAt     DateTime                  @default(now()) @map("created_at")
+  updatedAt     DateTime                  @updatedAt @map("updated_at")
+
+  business Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  ticket   QueueTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([ticketId])
+  @@index([businessId, status])
+  @@index([status, createdAt])
+  @@map("notifications")
+}
+
+model PushSubscription {
+  id        String    @id @default(uuid()) @db.Uuid
+  ticketId  String    @map("ticket_id") @db.Uuid
+  endpoint  String    @unique
+  p256dh    String
+  auth      String
+  userAgent String?   @map("user_agent")
+  expiresAt DateTime? @map("expires_at")
+  isActive  Boolean   @default(true) @map("is_active")
+  lastUsedAt DateTime? @map("last_used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  ticket QueueTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, isActive])
+  @@map("push_subscriptions")
+}
+
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+model AnalyticsEvent {
+  id         String             @id @default(uuid()) @db.Uuid
+  businessId String             @map("business_id") @db.Uuid
+  branchId   String?            @map("branch_id") @db.Uuid
+  queueId    String?            @map("queue_id") @db.Uuid
+  sessionId  String?            @map("session_id") @db.Uuid
+  ticketId   String?            @map("ticket_id") @db.Uuid
+  actorId    String?            @map("actor_id") @db.Uuid
+  eventType  AnalyticsEventType @map("event_type")
+  payload    Json               @default("{}")
+  occurredAt DateTime           @default(now()) @map("occurred_at")
+
+  business Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  queue    Queue?        @relation(fields: [queueId], references: [id], onDelete: SetNull)
+  session  QueueSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  ticket   QueueTicket?  @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  actor    User?         @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, occurredAt(sort: Desc)])
+  @@index([branchId, eventType, occurredAt(sort: Desc)])
+  @@index([queueId, occurredAt(sort: Desc)])
+  @@index([sessionId, occurredAt(sort: Desc)])
+  @@index([eventType, occurredAt(sort: Desc)])
+  @@map("analytics_events")
+}

@@ -1,0 +1,10 @@
+# For the recommended VS Code / Cursor extensions, see:
+# https://nextjs.org/docs/app/building-your-application/configuring/eslint#migrating-existing-config
+
+{
+  "recommendations": [
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "bradlc.vscode-tailwindcss"
+  ]
+}
