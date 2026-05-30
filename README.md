@@ -2,6 +2,44 @@
 
 Enterprise queue management SaaS for clinics, barbers, notaries, and service offices.
 
+## Screenshots
+
+**Landing page** — marketing site with product overview and call-to-action.
+
+![QueueFlow Landing Page](public/screenshots/landing.png)
+
+**Sign in** — secure owner and staff authentication.
+
+![QueueFlow Login Page](public/screenshots/login.png)
+
+**Business dashboard** — workspace overview with branches, queues, and live status.
+
+![QueueFlow Business Dashboard](public/screenshots/dashboard.png)
+
+**Branch management** — create and configure locations, hours, and queue settings.
+
+![QueueFlow Branches Management](public/screenshots/branches.png)
+
+**Realtime queue board** — operator view for calling, serving, and managing tickets.
+
+![QueueFlow Queue Operator Board](public/screenshots/queue-board.png)
+
+**QR poster generation** — printable join codes for walk-in customers.
+
+![QueueFlow QR Poster Page](public/screenshots/qr-poster.png)
+
+**Analytics dashboard** — daily trends, wait times, and service metrics.
+
+![QueueFlow Analytics Dashboard](public/screenshots/analytics.png)
+
+**Settings and team management** — business profile, members, and workspace preferences.
+
+![QueueFlow Settings Page](public/screenshots/settings.png)
+
+**Mobile analytics layout** — responsive charts and KPIs on smaller screens.
+
+![QueueFlow Mobile Analytics](public/screenshots/analytics-mobile.png)
+
 ## Quick Start
 
 ```bash
